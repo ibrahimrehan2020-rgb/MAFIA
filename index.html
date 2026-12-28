@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mafia</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Limelight&family=Inter:wght@400;600;700&display=swap">
+<style>
+:root{--bg:#10151f;--card:#1a2231;--line:#2d3a52;--text:#e8ecf4;--dim:#93a0b8;--lamp:#f2b84b;--blood:#e0525a;--ok:#5cc49a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 Inter,system-ui,sans-serif}
+main{max-width:30rem;margin:0 auto;padding:16px}
+h1{font:2.8rem Limelight,Georgia,serif;color:var(--lamp);text-align:center;margin:12px 0}
+h2{font-size:1.3rem;margin:0 0 8px}
+p{margin:6px 0}
+[hidden]{display:none!important}
+.card,#voice{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:12px}
+.dim{color:var(--dim);font-size:.9rem}
+.err{color:var(--blood);font-weight:600}
+input{width:100%;padding:12px;margin:4px 0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;font:inherit}
+button{width:100%;padding:12px;margin:5px 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:600 1rem Inter,system-ui,sans-serif;cursor:pointer}
+button.primary{background:var(--lamp);border-color:var(--lamp);color:#1b1405}
+button.sel{border-color:var(--lamp);box-shadow:inset 0 0 0 2px var(--lamp)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.row .narrow{flex:0 0 52px}
+ul{list-style:none;padding:0;margin:8px 0}
+li{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+li.dead{color:var(--dim);text-decoration:line-through}
+.role{font:2rem Limelight,Georgia,serif;text-align:center;margin:12px 0}
+.role.mafia{color:var(--blood)}.role.doctor{color:var(--ok)}
+.timer{font-size:2.5rem;text-align:center;font-variant-numeric:tabular-nums}
+
+body{min-height:100vh;background:linear-gradient(#070a1c,#141b2e 45%,#0c0f17);background-attachment:fixed;transition:background .8s}
+body[data-time=day]{background:linear-gradient(#6b4a63,#a8643f 30%,#1c1822 75%)}
+header{position:relative}header h1{position:absolute;left:0;right:0;top:0;margin:4px 0;text-align:left;text-shadow:0 3px 12px #000}
+#scene svg{display:block;width:100%;margin-bottom:12px}
+.stars{fill:#dfe6ff;animation:twinkle 4s ease-in-out infinite alternate}
+.orb{fill:#e9ecf5;filter:drop-shadow(0 0 10px #aebbe8)}
+.houses{fill:#05070d}.lit{fill:#f2b84b}.off{fill:#1c2436}
+.fog{fill:#aebbe8;opacity:.09;animation:drift 9s ease-in-out infinite alternate}
+[data-time=day] .stars{display:none}[data-time=day] .orb{fill:#ffd27a;filter:drop-shadow(0 0 18px #ffae4a)}
+[data-time=day] .lit{fill:#3a3040}
+.card,#voice{box-shadow:0 10px 30px #0008}
+.av{width:32px;height:32px;flex:none}
+li{align-items:center;justify-content:flex-start}li .who{flex:1;min-width:0}li.dead .av{filter:grayscale(1)}
+button.player{display:flex;align-items:center;gap:10px;text-align:left}
+button{transition:transform .1s,border-color .2s}button:not(:disabled):active{transform:scale(.98)}
+.rolecard{text-align:center;border:2px solid currentColor;border-radius:14px;padding:18px;margin-bottom:8px;background:radial-gradient(circle at top,#2b344a,#0d111b);animation:flip .5s ease-out}
+.rolecard svg{width:96px;height:96px}.rolecard p{color:var(--text)}
+.rolecard.mafia{color:var(--blood)}.rolecard.doctor{color:var(--ok)}.rolecard.judge{color:var(--lamp)}.rolecard.civilian{color:#9db4ff}
+#sound{width:auto;display:block;margin:16px auto;font-size:.85rem}
+@keyframes flip{from{transform:perspective(600px) rotateY(70deg)}to{transform:none}}
+@keyframes twinkle{from{opacity:.5}to{opacity:1}}
+@keyframes drift{to{transform:translateX(40px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Mafia</h1><div id="scene"></div></header>
+  <div id="voice" hidden></div>
+  <div id="app"><noscript>Please turn on JavaScript to play.</noscript></div>
+  <button id="sound" data-act="sound">🔊 Sound on</button>
+</main>
+<div id="audios"></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script>
+// Game rules only. Used by both local and online modes.
+const ROLES = {
+  mafia: { name: 'Mafia', text: 'Each night, choose someone to eliminate. Stay hidden by day.' },
+  doctor: { name: 'Doctor', text: 'Each night, choose one person to protect. You may choose yourself.' },
+  civilian: { name: 'Civilian', text: 'Find the Mafia and vote them out.' },
+  judge: { name: 'Judge', text: 'You run the game and announce what happens. You cannot vote. Nobody\'s role is shown to you.' },
+};
+const MIN_PLAYERS = 3; // plus the Judge = 4 people
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+
+function newGame(everyone) {
+  const judge = everyone[rand(everyone.length)];
+  const people = everyone.filter(p => p !== judge);
+  const n = people.length;
+  // Always one Judge (picked above), one Mafia and one Doctor. Everyone else is a Civilian.
+  const roles = ['mafia', 'doctor'];
+  while (roles.length < n) roles.push('civilian');
+  for (let i = n - 1; i > 0; i--) { const j = rand(i + 1); [roles[i], roles[j]] = [roles[j], roles[i]]; }
+  return {
+    players: people.map((p, i) => ({ id: p.id, name: p.name, role: roles[i], alive: true })),
+    judge: { id: judge.id, name: judge.name },
+    phase: 'reveal', round: 1, news: '', winner: null,
+    kills: {}, save: null, votes: {}, ready: {},
+  };
+}
+const byId = (g, id) => g.players.find(p => p.id === id);
+const living = g => g.players.filter(p => p.alive);
+
+function startNight(g) { Object.assign(g, { phase: 'night', step: 0, kills: {}, save: null, votes: {} }); }
+
+function canTarget(g, actor, target) {
+  const a = byId(g, actor), t = byId(g, target);
+  if (!a || !t || !a.alive || !t.alive) return false;
+  if (a.role === 'mafia') return t.role !== 'mafia';
+  return a.role === 'doctor';
+}
+function nightAction(g, actor, target) {
+  if (g.phase !== 'night' || !canTarget(g, actor, target)) return;
+  const role = byId(g, actor).role;
+  if (role === 'mafia') g.kills[actor] = target;
+  if (role === 'doctor') g.save = target;
+}
+// Most-picked id; null on a tie unless breakTie is set.
+function mostPicked(choices, breakTie) {
+  const count = {};
+  choices.forEach(c => count[c] = (count[c] || 0) + 1);
+  const max = Math.max(0, ...Object.values(count));
+  const best = Object.keys(count).filter(k => count[k] === max);
+  if (!best.length) return null;
+  if (best.length > 1 && !breakTie) return null;
+  return best[rand(best.length)];
+}
+function checkWin(g) {
+  const m = living(g).filter(p => p.role === 'mafia').length;
+  if (m === 0) g.winner = 'town';
+  else if (m >= living(g).length - m) g.winner = 'mafia';
+  if (g.winner) g.phase = 'over';
+}
+function resolveNight(g) {
+  const target = mostPicked(Object.values(g.kills), true);
+  if (target && target !== g.save) {
+    const p = byId(g, target); p.alive = false;
+    g.news = `${p.name} was killed in the night. They were ${ROLES[p.role].name}.`;
+  } else if (target) g.news = `${byId(g, target).name} was attacked, but the Doctor saved them. Nobody died.`;
+  else g.news = 'Nobody died last night.';
+  g.phase = 'day';
+  checkWin(g);
+}
+function eliminate(g, id) {
+  const p = id && byId(g, id);
+  if (p && p.alive) { p.alive = false; g.news = `The town voted out ${p.name}. They were ${ROLES[p.role].name}.`; }
+  else g.news = 'Nobody was voted out.';
+  g.phase = 'result';
+  checkWin(g);
+}
+function resolveVotes(g) { eliminate(g, mostPicked(Object.values(g.votes).filter(v => v !== 'skip'), false)); }
+const $app = document.getElementById('app');
+const $voice = document.getElementById('voice');
+const APP_ID = 'mafia-web-v1-';
+const MAX_ONLINE = 8;
+
+let screen = 'home', error = '';
+let local = null;          // local-mode state
+let net = null;            // online-mode state
+let timer = null, seconds = 0;
+
+const btn = (act, label, cls = '', arg = '', off = false) =>
+  `<button class="${cls}" data-act="${act}" data-arg="${esc(arg)}" ${off ? 'disabled' : ''}>${esc(label)}</button>`;
+const card = html => `<div class="card">${html}</div>`;
+const ICONS = {
+  mafia: '<path d="M14 40h72l-6-7H20zM28 32l5-18q3-6 17 0q14-6 17 0l5 18z"/><path d="M30 45q0 30 20 34q20-4 20-34zM36 54h11v4H36zm17 0h11v4H53z" fill-rule="evenodd"/>',
+  doctor: '<path d="M38 14h24v24h24v24H62v24H38V62H14V38h24z"/>',
+  judge: '<path d="M46 8l26 26l-12 12l-6-6L22 72L10 60l32-32l-6-6zM40 78h50v12H40z"/>',
+  civilian: '<path d="M10 48L50 14l40 34h-10v38H60V62H40v24H20V48z"/>',
+};
+const icon = role => `<svg viewBox="0 0 100 100" fill="currentColor" aria-hidden="true">${ICONS[role]}</svg>`;
+const roleCard = role => `<div class="rolecard ${role}">${icon(role)}<div class="role">${ROLES[role].name}</div><p>${ROLES[role].text}</p></div>`;
+// A hat-wearing silhouette, coloured from the player's name.
+const avatar = name => {
+  const hue = [...String(name)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  return `<svg class="av" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="hsl(${hue} 45% 38%)"/><g fill="#0b0e15"><path d="M7 17h26l-4-3l-2-8q-7-3-14 0l-2 8z"/><circle cx="20" cy="22" r="7"/><path d="M7 36q2-9 13-9t13 9q-13 8-26 0z"/></g></svg>`;
+};
+const pbtn = (act, p, sel, off = false) =>
+  `<button class="player ${sel ? 'sel' : ''}" data-act="${act}" data-arg="${esc(p.id)}" ${off ? 'disabled' : ''}>${avatar(p.name)}<span>${esc(p.name)}</span></button>`;
+
+/* ----- atmosphere: scene, sound effects and narrator ----- */
+function scene() {
+  let windows = '', houses = '';
+  [[0,62,48],[52,42,40],[96,74,56],[156,50,44],[204,90,34],[242,58,52],[298,70,46],[348,46,52]].forEach(([x, h, w], i) => {
+    houses += `<path d="M${x} 150V${150 - h}l${w / 2} -18l${w / 2} 18V150z"/>`;
+    for (let y = 150 - h + 8; y < 135; y += 20) for (let dx = 9; dx < w - 12; dx += 17)
+      windows += `<rect class="${(i + y + dx) % 3 ? 'off' : 'lit'}" x="${x + dx}" y="${y}" width="7" height="10"/>`;
+  });
+  const stars = Array.from({ length: 30 }, (_, i) => `<circle cx="${(i * 137) % 400}" cy="${(i * 53) % 70}" r="${i % 4 ? .7 : 1.3}"/>`).join('');
+  return `<svg viewBox="0 0 400 150" aria-hidden="true"><g class="stars">${stars}</g><circle class="orb" cx="330" cy="34" r="20"/><g class="houses">${houses}</g>${windows}<rect class="fog" x="-60" y="126" width="520" height="24" rx="12"/></svg>`;
+}
+let soundOn = true, audioCtx = null, lastCue = '';
+function tone(freq, start, length, type = 'sine', volume = .15) {
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + start;
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(.001, t + length);
+  o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + length);
+}
+function cue(phase, news) {
+  if (!soundOn) return;
+  const lines = { night: 'Night falls over the town. Everyone, close your eyes.', day: 'The sun rises. ' + news, vote: 'The town must now vote.', result: news, over: news };
+  try {
+    if (audioCtx) {
+      if (phase === 'night') [220, 165, 110].forEach((f, i) => tone(f, i * .45, 1.6));
+      else if (phase === 'day') [330, 440, 554].forEach((f, i) => tone(f, i * .2, .9, 'triangle'));
+      else if (phase === 'result' || phase === 'over') [0, .25].forEach(t => tone(90, t, .2, 'square', .25));
+      else tone(523, 0, .5, 'triangle');
+    }
+    if (lines[phase] && window.speechSynthesis) {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(lines[phase]); u.rate = .9; u.pitch = .7; speechSynthesis.speak(u);
+    }
+  } catch { /* sound is optional */ }
+}
+function atmosphere() {
+  const g = screen === 'local' ? local?.game : screen === 'online' ? net?.view : null;
+  const phase = g?.phase || '';
+  document.body.dataset.time = ['day', 'vote', 'result'].includes(phase) ? 'day' : 'night';
+  const key = phase && phase !== 'lobby' ? `${phase}-${g.round}` : '';
+  if (key && key !== lastCue) cue(phase, g.news);
+  lastCue = key;
+  document.getElementById('sound').textContent = soundOn ? '🔊 Sound on' : '🔇 Sound off';
+}
+const playerList = (players, extra = () => '') =>
+  `<ul>${players.map(p => `<li class="${p.alive === false ? 'dead' : ''}">${avatar(p.name)}<span class="who">${esc(p.name)}</span><span>${extra(p)}</span></li>`).join('')}</ul>`;
+const overCard = g => `<h2>${g.winner === 'town' ? 'The town wins!' : 'The Mafia wins!'}</h2><p>${esc(g.news)}</p>` +
+  playerList(g.players, p => ROLES[p.role].name);
+
+function render() {
+  const html = screen === 'home' ? homeView() : screen === 'local' ? localView() : onlineView();
+  $app.innerHTML = (error ? `<p class="err" role="alert">${esc(error)}</p>` : '') + html;
+  renderVoice();
+  atmosphere();
+}
+
+function homeView() {
+  return card(`${btn('goLocal', 'Play local (one device)', 'primary')}${btn('goOnline', 'Play online')}`) +
+    card(`<h2>How to play</h2><p class="dim">At night the Mafia picks a victim, the Doctor protects someone. The Judge runs the game. By day everyone talks and votes. The Judge is picked at random. The town wins when all Mafia are out. The Mafia wins when they equal the others.</p>`);
+}
+
+/* ---------- LOCAL MODE ---------- */
+function localView() {
+  const L = local, g = L.game;
+  if (!g) return card(`<h2>People (${L.names.length})</h2><p class="dim">4 to 13 people. One is picked at random to be the Judge.</p>
+    ${L.names.map((n, i) => `<div class="row"><input data-name="${i}" value="${esc(n)}" maxlength="16" placeholder="Player ${i + 1}" aria-label="Player ${i + 1} name"><button class="narrow" data-act="removeName" data-arg="${i}" aria-label="Remove player" ${L.names.length <= 4 ? 'disabled' : ''}>✕</button></div>`).join('')}
+    ${btn('addName', 'Add player', '', '', L.names.length >= 13)}${btn('startLocal', 'Deal roles', 'primary')}${btn('home', 'Back')}`);
+  if (g.phase === 'over') return card(overCard(g) + btn('startLocal', 'Play again', 'primary') + btn('home', 'Home'));
+  if (g.phase === 'reveal') {
+    const p = L.queue[L.i], judge = esc(g.judge.name);
+    if (g.phase === 'reveal' && !p) return card(`<h2>Put the phone in the centre</h2><p>${judge} is the Judge and runs the game from here.</p><p>Say: <b>“Everyone, go to sleep.”</b></p>${btn('startNight', 'Everyone is asleep', 'primary')}`);
+    if (!L.open) return card(`<h2>Pass the device to ${esc(p.name)}</h2><p class="dim">${g.phase === 'night' ? `Night ${g.round}. ` : ''}Everyone else, look away.</p>${btn('open', `I am ${p.name}`, 'primary')}`);
+    if (p.id === g.judge.id) return card(roleCard('judge') + btn('next', 'Hide and pass on', 'primary'));
+    const me = byId(g, p.id);
+    return card(roleCard(me.role) + btn('next', 'Hide and pass on', 'primary'));
+  }
+  if (g.phase === 'night') {
+    // Every living name is listed, so a glance at the screen gives no roles away.
+    const say = line => `<p class="dim">Night ${g.round}. Judge ${esc(g.judge.name)}, say:</p><h2>“${line}”</h2>`;
+    const list = living(g).map(t => pbtn('pick', t, L.pick === t.id)).join('');
+    if (L.step === 0) return card(say('Mafia, wake up.') + '<p>Tap the person the Mafia points at.</p>' + list + btn('confirmNight', 'Confirm', 'primary', '', !L.pick));
+    if (L.step === 1) return card(say('Mafia, go to sleep. Doctor, wake up.') + '<p>Tap the person the Doctor points at. Doctors may save themselves.</p>' + list + btn('confirmNight', 'Confirm', 'primary', '', !L.pick) + btn('noSave', 'No Doctor (they are out)'));
+    return card(say('Doctor, go to sleep. Everyone, wake up.') + btn('endNight', 'Show who died or was saved', 'primary'));
+  }
+  if (g.phase === 'day') return card(`<h2>Day ${g.round}</h2><p>${esc(g.news)}</p><p class="dim">Judge ${esc(g.judge.name)}: read that out, let everyone talk, count the show of hands, then tap the chosen player.</p>
+    <div class="timer" id="clock">${fmt(seconds)}</div>${btn('timer', timer ? 'Stop timer' : 'Start 3 minute timer')}
+    ${living(g).map(p => pbtn('pick', p, L.pick === p.id)).join('')}
+    ${btn('voteOut', 'Vote out selected player', 'primary', '', !L.pick)}${btn('voteNone', 'Nobody is voted out')}`);
+  return card(`<h2>${esc(g.news)}</h2>${playerList(g.players, p => p.alive ? 'alive' : ROLES[p.role].name)}${btn('nextNight', 'Say “Everyone, go to sleep”', 'primary')}`);
+}
+const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+function stopTimer() { clearInterval(timer); timer = null; seconds = 180; }
+function localQueue() { Object.assign(local, { queue: local.people, i: 0, open: false, pick: null }); }
+function localNight() { startNight(local.game); Object.assign(local, { step: 0, pick: null }); }
+
+/* ---------- ONLINE MODE ---------- */
+const token = (() => {
+  try { let t = sessionStorage.getItem('mafiaToken'); if (!t) sessionStorage.setItem('mafiaToken', t = crypto.randomUUID()); return t; }
+  catch { return crypto.randomUUID(); }
+})();
+const freshNet = () => ({ form: { name: '', room: '', pass: '' }, view: null, busy: false, pick: null, voice: null, calls: {}, muted: false });
+
+async function roomId(name) {
+  const data = new TextEncoder().encode(name.trim().toLowerCase());
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return APP_ID + [...new Uint8Array(hash)].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+const makePeer = id => new Peer(id, window.PEER_OPTIONS || {});
+
+function leaveOnline(message = '') {
+  if (net) {
+    leaveVoice(true);
+    if (net.host) net.members.forEach(m => m.conn && m.conn.open && m.conn.send({ t: 'closed' }));
+    else if (net.conn && net.conn.open) net.conn.send({ t: 'bye' });
+    clearInterval(net.beat);
+    const peer = net.peer; if (peer) setTimeout(() => peer.destroy(), 200);
+  }
+  net = freshNet(); error = message; render();
+}
+
+async function connectRoom(create) {
+  const { name, room, pass } = net.form;
+  if (!name.trim() || !room.trim() || !pass) { error = 'Fill in your name, the room name and the password.'; return render(); }
+  if (typeof Peer === 'undefined') { error = 'The connection library did not load. Check your internet and reload.'; return render(); }
+  error = ''; net.busy = true; render();
+  const id = await roomId(room), n = net;
+  const fail = msg => { if (net === n) { const form = n.form; leaveOnline(msg); net.form = form; render(); } };
+  const timeout = setTimeout(() => fail('Could not connect. Try again, or try a different network.'), 15000);
+  const peer = n.peer = makePeer(create ? id : undefined);
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') fail('That room name is already in use. Pick another.');
+    else if (e.type === 'peer-unavailable' && !n.view) fail('No room with that name. Check the spelling, or create it.');
+    else if (!n.view) fail('Connection error: ' + e.type);
+  });
+  peer.on('disconnected', () => { if (net === n && !peer.destroyed) setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
+  peer.on('call', call => answerCall(call));
+  peer.on('open', () => {
+    if (net !== n) return;
+    if (create) {
+      if (n.host) return; // reconnected to the signalling server
+      clearTimeout(timeout);
+      Object.assign(n, { host: true, busy: false, room: room.trim(), pass, game: null, nextId: 1, members: [{ id: 'p0', name: name.trim().slice(0, 16), token, connected: true, voice: null, muted: false }] });
+      peer.on('connection', hostAccept);
+      n.beat = setInterval(hostBeat, 5000);
+      broadcast();
+    } else {
+      const conn = n.conn = peer.connect(id, { reliable: true });
+      conn.on('open', () => conn.send({ t: 'join', name, pass, token }));
+      conn.on('data', msg => {
+        if (net !== n) return;
+        n.last = Date.now();
+        if (msg.t === 'denied') { clearTimeout(timeout); fail(msg.reason); }
+        else if (msg.t === 'closed') leaveOnline('The host closed the room.');
+        else if (msg.t === 'state') { clearTimeout(timeout); n.busy = false; applyView(msg.view); }
+      });
+      conn.on('close', () => { if (net === n) fail('Lost the connection to the room. Join again with the same name to get your seat back.'); });
+      n.beat = setInterval(() => {
+        if (conn.open) conn.send({ t: 'ping' });
+        if (n.view && Date.now() - n.last > 30000) fail('Lost the connection to the room. Join again to get your seat back.');
+      }, 5000);
+    }
+  });
+}
+
+/* ----- host side ----- */
+function hostAccept(conn) {
+  let member = null;
+  conn.on('data', msg => {
+    if (!net || !net.host || !msg) return;
+    if (msg.t === 'join') {
+      const deny = reason => { conn.send({ t: 'denied', reason }); setTimeout(() => conn.close(), 500); };
+      if (msg.pass !== net.pass) return deny('Wrong password.');
+      const name = String(msg.name || '').trim().slice(0, 16);
+      let m = net.members.find(x => x.token === msg.token && x.id !== 'p0');
+      if (!m && net.game) m = net.members.find(x => !x.connected && x.name.toLowerCase() === name.toLowerCase());
+      if (!m) {
+        if (net.game) return deny('A game is already running. Wait for it to finish.');
+        if (net.members.length > MAX_ONLINE) return deny('The room is full.');
+        if (!name || net.members.some(x => x.name.toLowerCase() === name.toLowerCase())) return deny('That name is taken. Choose another.');
+        m = { id: 'p' + net.nextId++, name, token: msg.token, voice: null, muted: false };
+        net.members.push(m);
+      }
+      if (m.conn && m.conn !== conn) m.conn.close();
+      Object.assign(m, { conn, connected: true, last: Date.now(), voice: null });
+      member = m;
+      return broadcast();
+    }
+    if (!member || member.conn !== conn) return;
+    member.last = Date.now();
+    if (msg.t === 'bye') dropMember(member);
+    else if (msg.t !== 'ping') hostAction(member, msg);
+  });
+  conn.on('close', () => { if (member && member.conn === conn) dropMember(member); });
+}
+function dropMember(m) {
+  if (!net || !net.host || !m.connected) return;
+  Object.assign(m, { connected: false, voice: null });
+  if (!net.game) net.members = net.members.filter(x => x !== m);
+  broadcast();
+}
+function hostBeat() {
+  net.members.forEach(m => { if (m.id !== 'p0' && m.connected && Date.now() - m.last > 30000) dropMember(m); });
+  broadcast();
+}
+function hostAction(m, msg) {
+  const g = net.game, isHost = m.id === 'p0';
+  // The Judge controls the game. The room creator takes over if the Judge drops.
+  const isJudge = !!g && (m.id === g.judge.id || (isHost && !net.members.some(x => x.id === g.judge.id && x.connected)));
+  if (msg.t === 'voice') { m.voice = msg.peer || null; m.muted = !!msg.muted; }
+  else if (msg.t === 'start' && isHost && !g && net.members.length > MIN_PLAYERS) net.game = newGame(net.members);
+  else if (!g) return;
+  else if (msg.t === 'ready' && g.phase === 'reveal' && byId(g, m.id)) g.ready[m.id] = true;
+  else if (msg.t === 'night' && g.step === { mafia: 1, doctor: 2 }[byId(g, m.id)?.role]) nightAction(g, m.id, msg.target);
+  else if (msg.t === 'vote' && g.phase === 'vote' && byId(g, m.id)?.alive && (msg.target === 'skip' || byId(g, msg.target)?.alive)) g.votes[m.id] = msg.target;
+  else if (msg.t === 'force' && isJudge) {
+    if (g.phase === 'reveal') startNight(g);
+    else if (g.phase === 'night') { if (g.step < 3) g.step++; else resolveNight(g); }
+    else if (g.phase === 'vote') resolveVotes(g);
+  }
+  else if (msg.t === 'openVote' && isJudge && g.phase === 'day') g.phase = 'vote';
+  else if (msg.t === 'nextNight' && isJudge && g.phase === 'result') { g.round++; startNight(g); }
+  else if (msg.t === 'lobby' && (isHost || isJudge) && g.phase === 'over') { net.game = null; net.members = net.members.filter(x => x.connected); }
+  else return;
+  broadcast();
+}
+// Each player only receives what they are allowed to know.
+function viewFor(m) {
+  const g = net.game, me = g && byId(g, m.id), over = g && g.phase === 'over';
+  const players = net.members.filter(x => !g || x.id === g.judge.id || byId(g, x.id)).map(x => {
+    const p = g && byId(g, x.id), judge = !!g && x.id === g.judge.id;
+    const seeRole = p && (over || !p.alive || x.id === m.id || (me?.role === 'mafia' && p.role === 'mafia'));
+    return { id: x.id, name: x.name, connected: x.connected, voice: x.voice, muted: x.muted, ready: !!g?.ready[x.id], alive: p ? p.alive : true, judge, role: judge ? 'judge' : seeRole ? p.role : null };
+  });
+  const v = { room: net.room, myId: m.id, players, phase: g ? g.phase : 'lobby' };
+  if (g) Object.assign(v, {
+    round: g.round, news: g.news, winner: g.winner, ready: !!g.ready[m.id], myVote: g.votes[m.id] || null,
+    votes: Object.keys(g.votes).length,
+    myNight: me?.role === 'mafia' ? g.kills[m.id] || null : me?.role === 'doctor' ? g.save : null,
+    mafiaPicks: g.phase === 'night' && me?.role === 'mafia' ? g.kills : {},
+    step: g.step,
+    chosen: m.id === g.judge.id && g.phase === 'night' ? { kill: mostPicked(Object.values(g.kills), true), save: g.save } : null,
+  });
+  return v;
+}
+function broadcast() {
+  net.members.forEach(m => { if (m.conn && m.connected && m.conn.open) m.conn.send({ t: 'state', view: viewFor(m) }); });
+  applyView(viewFor(net.members[0]));
+}
+
+/* ----- every player ----- */
+function send(msg) {
+  if (net.host) hostAction(net.members[0], msg);
+  else if (net.conn && net.conn.open) net.conn.send(msg);
+}
+function applyView(view) {
+  const old = net.view, changed = JSON.stringify(old) !== JSON.stringify(view);
+  if (!old || old.phase !== view.phase) net.pick = null;
+  net.view = view; error = '';
+  syncVoice();
+  applyMic();
+  if (changed) render();
+}
+
+function onlineView() {
+  const v = net.view;
+  if (!v) {
+    const f = net.form, field = (k, label, type = 'text') => `<input data-form="${k}" type="${type}" value="${esc(f[k])}" maxlength="${k === 'name' ? 16 : 40}" placeholder="${label}" aria-label="${label}" autocomplete="off">`;
+    return card(`<h2>Play online</h2>${field('name', 'Your display name')}${field('room', 'Room name')}${field('pass', 'Room password', 'password')}
+      ${btn('join', net.busy ? 'Connecting…' : 'Join room', 'primary', '', net.busy)}${btn('create', 'Create room', '', '', net.busy)}${btn('home', 'Back')}`);
+  }
+  const me = v.players.find(p => p.id === v.myId), isHost = v.myId === 'p0';
+  const name = id => esc(v.players.find(p => p.id === id)?.name || '');
+  const status = p => [p.connected ? '' : 'offline', p.voice ? (p.muted || (!['lobby', 'over'].includes(v.phase) && !p.judge && (v.phase === 'night' || !p.alive)) ? '🔇' : '🎙️') : '', p.judge || v.phase === 'over' || (p.role && !p.alive) ? ROLES[p.role].name : ''].filter(Boolean).join(' · ');
+  const judge = me.judge || (isHost && v.phase !== 'lobby' && !v.players.some(p => p.judge && p.connected)), playing = v.players.filter(p => !p.judge), count = playing.length;
+  const control = (act, label) => judge ? btn(act, label, 'primary') : '<p class="dim">The Judge decides when to continue.</p>';
+  let body = '';
+  if (v.phase === 'lobby') body = `<h2>Room: ${esc(v.room)}</h2><p class="dim">Share the room name and password. The Judge is picked at random. ${count}/${MAX_ONLINE + 1} people.</p>` +
+    (isHost ? btn('start', count <= MIN_PLAYERS ? `Need ${MIN_PLAYERS + 1 - count} more` : 'Start game', 'primary', '', count <= MIN_PLAYERS) : '<p>Waiting for the room creator to start.</p>');
+  else if (v.phase === 'reveal') body = judge ? roleCard('judge') + `<p>${playing.filter(p => p.ready).length} of ${count} players have seen their role.</p>` + control('force', 'Say “Everyone, go to sleep”')
+    : v.ready ? '<p>Your role is hidden. Waiting for the Judge…</p>'
+    : roleCard(me.role) + (me.role === 'mafia' ? v.players.filter(p => p.role === 'mafia' && p.id !== me.id).map(p => `<p>Fellow Mafia: ${esc(p.name)}</p>`).join('') : '') + btn('ready', 'Got it, hide my role', 'primary');
+  else if (v.phase === 'night') {
+    body = `<h2>Night ${v.round}</h2>`;
+    if (judge) {
+      const [say, next] = [
+        ['Everyone is asleep.', 'Say “Mafia, open your eyes”'],
+        [v.chosen?.kill ? `The Mafia chose ${name(v.chosen.kill)}.` : 'The Mafia is choosing…', 'Say “Mafia sleep. Doctor, wake up”'],
+        [v.chosen?.save ? `The Doctor is protecting ${name(v.chosen.save)}.` : 'The Doctor is choosing… (If they are out, pause, then move on.)', 'Say “Doctor, go to sleep”'],
+        ['Everyone is asleep again.', 'Say “Everyone, wake up”'],
+      ][v.step];
+      body += `<p>${say}</p>` + control('force', next);
+    } else if (!me.alive) body += '<p>You are out. Watch quietly.</p>';
+    else if (awake(v, me)) body += `<p><b>Open your eyes.</b> ${me.role === 'mafia' ? 'Who do you want to eliminate?' : 'Who do you want to save? You may save yourself.'}</p><p class="dim">Only the Judge can hear you.</p>` +
+      playing.filter(t => t.alive && (me.role === 'doctor' || t.role !== 'mafia')).map(t => pbtn('nightPick', t, v.myNight === t.id)).join('');
+    else body += '<p>Your eyes are closed. Listen for the Judge.</p>';
+  }
+  else if (v.phase === 'day') body = `<h2>Day ${v.round}</h2><p>${esc(v.news)}</p><p class="dim">Discuss who the Mafia might be.</p>` + control('openVote', 'Start voting');
+  else if (v.phase === 'vote') {
+    body = `<h2>Vote</h2><p class="dim">${v.votes} of ${playing.filter(p => p.alive).length} have voted. A tie removes nobody.</p>`;
+    if (judge) body += control('force', 'Announce the result');
+    else if (me.alive) body += playing.filter(p => p.alive && p.id !== me.id).map(p => pbtn('vote', p, v.myVote === p.id)).join('') + btn('vote', 'Skip', v.myVote === 'skip' ? 'sel' : '', 'skip');
+    else body += '<p>You are out and cannot vote.</p>';
+  }
+  else if (v.phase === 'result') body = `<h2>${esc(v.news)}</h2>` + control('nextNight', 'Say “Everyone, go to sleep”');
+  else body = `<h2>${v.winner === 'town' ? 'The town wins!' : 'The Mafia wins!'}</h2><p>${esc(v.news)}</p>` + (judge || isHost ? btn('lobby', 'Back to lobby', 'primary') : '<p class="dim">Waiting for the Judge.</p>');
+  return card(body) + card(playerList(v.players, status)) + btn('leave', isHost ? 'Close room' : 'Leave room');
+}
+
+/* ----- voice chat: browsers connect directly to each other ----- */
+function renderVoice() {
+  const show = screen === 'online' && net && net.view;
+  $voice.hidden = !show;
+  if (!show) return;
+  $voice.innerHTML = net.voice
+    ? `${forcedMute() ? `<p class="dim">${forcedMute()}</p>` : ''}<div class="row">${btn('mute', forcedMute() ? 'Muted' : net.muted ? 'Unmute' : 'Mute', '', '', !!forcedMute())}${btn('leaveVoice', 'Leave voice')}</div>`
+    : btn('joinVoice', 'Join voice chat');
+}
+// Whose turn it is to act: step 1 is the Mafia, step 2 is the Doctor.
+const awake = (v, me) => v.phase === 'night' && me.alive && ((v.step === 1 && me.role === 'mafia') || (v.step === 2 && me.role === 'doctor'));
+function forcedMute() {
+  const v = net.view, me = v?.players.find(p => p.id === v.myId);
+  if (!me || me.judge || v.phase === 'lobby' || v.phase === 'over') return '';
+  if (!me.alive) return 'You are out, so your mic is off';
+  return v.phase === 'night' && !awake(v, me) ? 'Mic off while you sleep' : '';
+}
+const micOff = () => net.muted || !!forcedMute();
+function applyMic() {
+  if (!net?.voice) return;
+  const v = net.view, track = net.voice.getAudioTracks()[0], me = v.players.find(p => p.id === v.myId);
+  const judgeOnly = !me.judge && awake(v, me), judgePeer = v.players.find(p => p.judge)?.voice;
+  if (micOff()) track.enabled = false;
+  // Choose who receives this mic before switching it on.
+  const swaps = Object.values(net.calls).flatMap(c => (c.peerConnection?.getSenders() || [])
+    .map(sender => sender.replaceTrack(judgeOnly && c.peer !== judgePeer ? null : track)));
+  Promise.all(swaps).then(() => { if (net?.voice && !micOff()) track.enabled = true; }).catch(() => {});
+}
+const tellVoice = () => send({ t: 'voice', peer: net.voice ? net.peer.id : null, muted: net.muted });
+async function joinVoice() {
+  const n = net;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (net !== n || n.voice) return stream.getTracks().forEach(t => t.stop());
+    n.voice = stream; n.muted = false; n.joining = true; // newcomer calls those already in voice
+    applyMic();
+    tellVoice(); render();
+  } catch { error = 'Microphone unavailable. Allow it in your browser settings and try again.'; render(); }
+}
+function syncVoice() {
+  const n = net, v = n.view;
+  if (!n.voice) return;
+  const inVoice = new Set(v.players.filter(p => p.voice && p.id !== v.myId).map(p => p.voice));
+  Object.keys(n.calls).forEach(id => { if (!inVoice.has(id)) endCall(id); });
+  if (n.joining && v.players.find(p => p.id === v.myId).voice) {
+    n.joining = false;
+    inVoice.forEach(id => { if (!n.calls[id]) wireCall(n.peer.call(id, n.voice)); });
+  }
+}
+function answerCall(call) {
+  // Only accept calls while in voice, and only from people in this room.
+  if (!net?.voice || !net.view?.players.some(p => p.voice === call.peer)) return call.close();
+  call.answer(net.voice);
+  wireCall(call);
+}
+function wireCall(call) {
+  if (!call) return;
+  net.calls[call.peer] = call;
+  applyMic();
+  call.on('stream', stream => {
+    let a = document.getElementById('a-' + call.peer);
+    if (!a) { a = document.createElement('audio'); a.id = 'a-' + call.peer; a.autoplay = true; a.playsInline = true; document.getElementById('audios').append(a); }
+    a.srcObject = stream;
+    a.play().catch(() => { error = 'Tap anywhere to hear voice chat.'; render(); });
+  });
+}
+function endCall(id) {
+  net.calls[id]?.close(); delete net.calls[id];
+  document.getElementById('a-' + id)?.remove();
+}
+function leaveVoice(quiet) {
+  if (!net?.voice) return;
+  net.voice.getTracks().forEach(t => t.stop());
+  net.voice = null; net.muted = false; net.joining = false;
+  Object.keys(net.calls).forEach(endCall);
+  if (!quiet) { tellVoice(); render(); }
+}
+
+/* ---------- input ---------- */
+const actions = {
+  home() { if (net) leaveOnline(); net = null; local = null; stopTimer(); screen = 'home'; error = ''; },
+  goLocal() { screen = 'local'; local = { names: ['', '', '', ''], game: null }; },
+  goOnline() { screen = 'online'; net = freshNet(); },
+  addName() { local.names.push(''); },
+  removeName(i) { local.names.splice(+i, 1); },
+  startLocal() {
+    const names = local.names.map((n, i) => n.trim() || `Player ${i + 1}`);
+    if (new Set(names.map(n => n.toLowerCase())).size < names.length) { error = 'Each player needs a different name.'; return; }
+    local.people = names.map((name, i) => ({ id: 'p' + i, name }));
+    local.game = newGame(local.people);
+    localQueue();
+  },
+  open() { local.open = true; },
+  next() { local.i++; local.open = false; },
+  startNight() { localNight(); },
+  pick(id) { local.pick = id; },
+  confirmNight() {
+    const g = local.game, role = local.step === 0 ? 'mafia' : 'doctor';
+    const actor = living(g).find(p => p.role === role);
+    if (role === 'mafia' && byId(g, local.pick).role === 'mafia') { error = 'The Mafia cannot choose themselves.'; local.pick = null; return; }
+    if (actor) nightAction(g, actor.id, local.pick);
+    local.step++; local.pick = null;
+  },
+  noSave() { local.step = 2; local.pick = null; },
+  endNight() { resolveNight(local.game); stopTimer(); },
+  timer() {
+    if (timer) return stopTimer();
+    seconds = 180;
+    timer = setInterval(() => {
+      seconds--;
+      const c = document.getElementById('clock'); if (c) c.textContent = fmt(seconds);
+      if (seconds <= 0) { clearInterval(timer); timer = null; if (c) c.textContent = "Time's up"; }
+    }, 1000);
+  },
+  voteOut() { stopTimer(); eliminate(local.game, local.pick); local.pick = null; },
+  voteNone() { stopTimer(); eliminate(local.game, null); local.pick = null; },
+  nextNight() { if (screen === 'online') return send({ t: 'nextNight' }); local.game.round++; localNight(); },
+  create() { connectRoom(true); },
+  join() { connectRoom(false); },
+  leave() { leaveOnline(); },
+  start() { send({ t: 'start' }); },
+  ready() { send({ t: 'ready' }); },
+  nightPick(id) { send({ t: 'night', target: id }); },
+  openVote() { send({ t: 'openVote' }); },
+  vote(id) { send({ t: 'vote', target: id }); },
+  force() { send({ t: 'force' }); },
+  lobby() { send({ t: 'lobby' }); },
+  joinVoice() { joinVoice(); },
+  mute() { net.muted = !net.muted; applyMic(); tellVoice(); },
+  leaveVoice() { leaveVoice(); },
+  sound() { soundOn = !soundOn; if (!soundOn) window.speechSynthesis?.cancel(); },
+};
+document.addEventListener('click', e => {
+  try { audioCtx ||= new AudioContext(); audioCtx.resume(); } catch {}
+  document.querySelectorAll('#audios audio').forEach(a => a.paused && a.play().catch(() => {}));
+  const b = e.target.closest('button[data-act]');
+  if (!b || b.disabled) return;
+  error = '';
+  const act = b.dataset.act;
+  actions[act](b.dataset.arg);
+  if (!['create', 'join', 'joinVoice'].includes(act)) render();
+});
+document.addEventListener('input', e => {
+  const d = e.target.dataset;
+  if (d.name !== undefined) local.names[+d.name] = e.target.value;
+  if (d.form) net.form[d.form] = e.target.value;
+});
+document.getElementById('scene').innerHTML = scene();
+addEventListener('beforeunload', e => { if (net?.view || local?.game) e.preventDefault(); });
+addEventListener('pagehide', () => {
+  if (net?.host) net.members.forEach(m => m.conn?.open && m.conn.send({ t: 'closed' }));
+  else if (net?.conn?.open) net.conn.send({ t: 'bye' });
+});
+render();
+</script>
+</body>
+</html>
